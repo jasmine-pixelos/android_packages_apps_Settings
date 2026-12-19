@@ -17,6 +17,7 @@
 package com.android.settings.bluetooth.ui.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -27,6 +28,8 @@ import com.android.settings.bluetooth.ui.model.FragmentTypeModel
 import com.android.settings.overlay.FeatureFactory.Companion.featureFactory
 import com.android.settingslib.bluetooth.CachedBluetoothDevice
 import com.android.settingslib.bluetooth.devicesettings.DeviceSettingId
+import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingConfigModel
+import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingConfigNodeModel
 import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingIcon
 import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingLayout
 import com.android.settingslib.bluetooth.devicesettings.shared.model.DeviceSettingModel
@@ -57,7 +60,8 @@ class BluetoothDeviceDetailsViewModel(
 
     suspend fun getNodes(fragment: FragmentTypeModel): DeviceSettingLayout? =
         when (fragment) {
-            is FragmentTypeModel.DeviceDetailsMainFragment -> items.await()?.mainItems
+            is FragmentTypeModel.DeviceDetailsMainFragment ->
+                items.await()?.let { mainItemsWithReachableProfiles(it) }
             is FragmentTypeModel.DeviceDetailsMoreSettingsFragment ->
                 items.await()?.moreSettingsItems
         }
@@ -135,6 +139,72 @@ class BluetoothDeviceDetailsViewModel(
         }
     }
 
+    companion object {
+        private const val TAG = "BluetoothDeviceDetailsViewModel"
+
+        /**
+         * Returns the main page layout of [config], but never hides a profile toggle (phone calls,
+         * media audio, HD audio, ...) that the user could not reach anywhere else.
+         *
+         * A device settings provider (for example Google Play services Fast Pair, which tags
+         * devices with metadata key 25) may ask to hide profile toggles on the main page, so
+         * that they appear on the "More settings" page instead. If its config has no "More
+         * settings" entry on the main page, or the "More settings" page does not show that
+         * profile, hiding it leaves no way to see or change it (seen with AirPods, where the
+         * provider returns a generic config). Such profiles are kept visible on the main page.
+         * Returns the same layout instance when nothing has to change.
+         */
+        @JvmStatic
+        fun mainItemsWithReachableProfiles(config: DeviceSettingConfigModel): DeviceSettingLayout {
+            val main = config.mainItems
+            val hidden = main.profilesItems().flatMap { it.invisibleProfiles }.toSet()
+            if (hidden.isEmpty()) return main
+
+            val moreSettingsReachable =
+                main.allItems().any {
+                    it.settingId == DeviceSettingId.DEVICE_SETTING_ID_MORE_SETTINGS
+                }
+            val moreProfilesItems = config.moreSettingsItems.profilesItems()
+            fun shownOnMoreSettings(profile: String) =
+                moreSettingsReachable &&
+                    moreProfilesItems.any { !it.invisibleProfiles.contains(profile) }
+
+            val unreachable = hidden.filterNot { shownOnMoreSettings(it) }.toSet()
+            if (unreachable.isEmpty()) return main
+            Log.i(TAG, "Keeping profiles visible, no other page shows them: $unreachable")
+
+            fun DeviceSettingConfigNodeModel.Item.fixed(): DeviceSettingConfigNodeModel.Item =
+                if (this is DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem) {
+                    copy(invisibleProfiles = invisibleProfiles.filterNot { it in unreachable })
+                } else {
+                    this
+                }
+            return DeviceSettingLayout(
+                main.nodes.map { node ->
+                    when (node) {
+                        is DeviceSettingConfigNodeModel.Group ->
+                            node.copy(children = node.children.map { it.fixed() })
+                        is DeviceSettingConfigNodeModel.Item -> node.fixed()
+                    }
+                }
+            )
+        }
+
+        private fun DeviceSettingLayout.allItems(): List<DeviceSettingConfigNodeModel.Item> =
+            nodes.flatMap { node ->
+                when (node) {
+                    is DeviceSettingConfigNodeModel.Group -> node.children
+                    is DeviceSettingConfigNodeModel.Item -> listOf(node)
+                }
+            }
+
+        private fun DeviceSettingLayout.profilesItems() =
+            allItems()
+                .filterIsInstance<
+                    DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem
+                >()
+    }
+
     class Factory(
         private val application: Application,
         private val cachedDevice: CachedBluetoothDevice,
@@ -149,9 +219,5 @@ class BluetoothDeviceDetailsViewModel(
             )
                 as T
         }
-    }
-
-    companion object {
-        private const val TAG = "BluetoothDeviceDetailsViewModel"
     }
 }

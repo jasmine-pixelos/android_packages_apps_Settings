@@ -124,6 +124,116 @@ class BluetoothDeviceDetailsViewModelTest {
     }
 
     @Test
+    fun getItems_profilesHiddenWithoutMoreSettings_keepsThemVisible() {
+        testScope.runTest {
+            val mainPageLayout =
+                DeviceSettingLayout(
+                    listOf(BUILTIN_SETTING_ITEM_1, profilesItem(HIDDEN_PROFILES))
+                )
+            `when`(repository.getDeviceSettingsConfig(cachedDevice))
+                .thenReturn(
+                    DeviceSettingConfigModel(mainPageLayout, DeviceSettingLayout(emptyList()), null)
+                )
+
+            val layout = underTest.getNodes(FragmentTypeModel.DeviceDetailsMainFragment)
+
+            assertThat(layout?.nodes)
+                .containsExactly(BUILTIN_SETTING_ITEM_1, profilesItem(emptyList()))
+                .inOrder()
+        }
+    }
+
+    @Test
+    fun getItems_profilesHiddenInsideGroupWithoutMoreSettings_keepsThemVisible() {
+        testScope.runTest {
+            val group =
+                DeviceSettingConfigNodeModel.Group(
+                    "group",
+                    null,
+                    listOf(BUILTIN_SETTING_ITEM_2, profilesItem(HIDDEN_PROFILES)),
+                )
+            `when`(repository.getDeviceSettingsConfig(cachedDevice))
+                .thenReturn(
+                    DeviceSettingConfigModel(
+                        DeviceSettingLayout(listOf(group)),
+                        DeviceSettingLayout(emptyList()),
+                        null,
+                    )
+                )
+
+            val layout = underTest.getNodes(FragmentTypeModel.DeviceDetailsMainFragment)
+
+            assertThat(layout?.nodes)
+                .containsExactly(
+                    group.copy(children = listOf(BUILTIN_SETTING_ITEM_2, profilesItem(emptyList())))
+                )
+        }
+    }
+
+    @Test
+    fun getItems_profilesShownOnReachableMoreSettings_staysHidden() {
+        testScope.runTest {
+            val mainPageLayout =
+                DeviceSettingLayout(
+                    listOf(profilesItem(HIDDEN_PROFILES), MORE_SETTINGS_ITEM)
+                )
+            `when`(repository.getDeviceSettingsConfig(cachedDevice))
+                .thenReturn(
+                    DeviceSettingConfigModel(
+                        mainPageLayout,
+                        DeviceSettingLayout(listOf(profilesItem(emptyList()))),
+                        null,
+                    )
+                )
+
+            val layout = underTest.getNodes(FragmentTypeModel.DeviceDetailsMainFragment)
+
+            assertThat(layout).isSameInstanceAs(mainPageLayout)
+        }
+    }
+
+    @Test
+    fun getItems_moreSettingsEntryButPageHidesSomeProfiles_keepsThoseVisible() {
+        testScope.runTest {
+            `when`(repository.getDeviceSettingsConfig(cachedDevice))
+                .thenReturn(
+                    DeviceSettingConfigModel(
+                        DeviceSettingLayout(
+                            listOf(profilesItem(HIDDEN_PROFILES), MORE_SETTINGS_ITEM)
+                        ),
+                        DeviceSettingLayout(listOf(profilesItem(listOf("A2DP")))),
+                        null,
+                    )
+                )
+
+            val layout = underTest.getNodes(FragmentTypeModel.DeviceDetailsMainFragment)
+
+            assertThat(layout?.nodes)
+                .containsExactly(profilesItem(listOf("HEADSET")), MORE_SETTINGS_ITEM)
+                .inOrder()
+        }
+    }
+
+    @Test
+    fun getItems_moreSettingsPage_isNotChanged() {
+        testScope.runTest {
+            val moreSettingsPageLayout = DeviceSettingLayout(listOf(profilesItem(HIDDEN_PROFILES)))
+            `when`(repository.getDeviceSettingsConfig(cachedDevice))
+                .thenReturn(
+                    DeviceSettingConfigModel(
+                        DeviceSettingLayout(emptyList()),
+                        moreSettingsPageLayout,
+                        null,
+                    )
+                )
+
+            val layout = underTest.getNodes(FragmentTypeModel.DeviceDetailsMoreSettingsFragment)
+
+            assertThat(layout).isSameInstanceAs(moreSettingsPageLayout)
+        }
+    }
+
+    @Test
     fun getDeviceSetting_multiTogglePreference_returnRepositoryResponse() {
         testScope.runTest {
             val remoteSettingId1 = 10001
@@ -244,5 +354,19 @@ class BluetoothDeviceDetailsViewModelTest {
                 "action_buttons",
             )
         val SETTING_ITEM_HELP = DeviceSettingConfigNodeModel.Item.AppProvidedItem(12345, false)
+        val HIDDEN_PROFILES = listOf("HEADSET", "A2DP")
+        val MORE_SETTINGS_ITEM =
+            DeviceSettingConfigNodeModel.Item.AppProvidedItem(
+                DeviceSettingId.DEVICE_SETTING_ID_MORE_SETTINGS,
+                false,
+            )
+
+        fun profilesItem(invisibleProfiles: List<String>) =
+            DeviceSettingConfigNodeModel.Item.BuiltinItem.BluetoothProfilesItem(
+                DeviceSettingId.DEVICE_SETTING_ID_BLUETOOTH_PROFILES,
+                false,
+                "bluetooth_profiles",
+                invisibleProfiles,
+            )
     }
 }
